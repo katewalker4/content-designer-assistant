@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- CONFIG (edit these or pass as env vars) ---
+GITHUB_OWNER="${GITHUB_OWNER:-YOUR_GITHUB_USERNAME}"    # replace or export before running
+REPO_NAME="${REPO_NAME:-content-designer-assistant}"   # repo to create
+REPO_VISIBILITY="${REPO_VISIBILITY:-public}"           # public or private
+
+# Vercel settings (optional deployment)
+VERCEL_AUTO_DEPLOY="${VERCEL_AUTO_DEPLOY:-true}"       # set to false to skip vercel deploy
+# Provide VERCEL_TOKEN via env var or login via `vercel login`
+# If you'd like to store Vercel token as a GitHub secret, set STORE_VERCEL_SECRET=true
+STORE_VERCEL_SECRET="${STORE_VERCEL_SECRET:-true}"
+
+# Git user details (optional)
+GIT_USER_NAME="${GIT_USER_NAME:-Kate Walker}"
+GIT_USER_EMAIL="${GIT_USER_EMAIL:-katwalker@ebay.ca}"
+
+# --- End config ---
+
+echo "Starting repo creation + deploy script"
+echo "Working dir: $(pwd)"
+
+# Basic checks
+command -v git >/dev/null 2>&1 || { echo "git not found. Install git and re-run."; exit 1; }
+command -v gh >/dev/null 2>&1 || { echo "gh (GitHub CLI) not found. Install and authenticate with 'gh auth login'."; exit 1; }
+if [ "${VERCEL_AUTO_DEPLOY}" = "true" ]; then
+  command -v vercel >/dev/null 2>&1 || { echo "vercel CLI not found. Install with 'npm i -g vercel' or set VERCEL_TOKEN and skip vercel login."; exit 1; }
+fi
+
+# Ensure package.json present
+if [ ! -f package.json ]; then
+  echo "package.json not found in this directory. cd to project root and re-run."
+  exit 1
+fi
+
+# Set git user if not already set locally
+git config user.name >/dev/null 2>&1 || true
+git config user.email >/dev/null 2>&1 || true
+
+echo "Initializing git repository (if needed)..."
+if [ ! -d .git ]; then
+  git init
+  git add .
+  git commit -m "Initial commit - Content Designer Assistant Prototype" || true
+else
+  echo "Git repo already exists."
+fi
+
+# Create repo via GitHub CLI
+REPO_FULL="${GITHUB_OWNER}/${REPO_NAME}"
+echo "Creating GitHub repo ${REPO_FULL} (visibility: ${REPO_VISIBILITY})..."
+# If remote origin already exists, skip create
+if git remote get-url origin >/dev/null 2>&1; then
+  echo "Remote origin already defined, skipping gh repo create."
+else
+  # gh repo create with --source will also push if we include --push
+  gh repo create "${REPO_FULL}" --"${REPO_VISIBILITY}" --source=. --remote=origin --push || {
+    echo "gh repo create failed. If the repo already exists, ensure you have remote origin set and push manually."
+  }
+fi
+
+echo "Repository is at: https://github.com/${REPO_FULL}"
+
+# Optionally store Vercel token as repo secret (for GitHub Actions)
+if [ "${STORE_VERCEL_SECRET}" = "true" ] && [ -n "${VERCEL_TOKEN:-}" ]; then
+  echo "Storing Vercel token as GitHub repo secret 'VERCEL_TOKEN'..."
+  echo "${VERCEL_TOKEN}" | gh secret set VERCEL_TOKEN --repo "${REPO_FULL}" --body-file - || {
+    echo "Failed to set VERCEL_TOKEN secret via gh. You can set it manually in the repo's Settings -> Secrets."
+  }
+else
+  echo "Skipping storing Vercel token as secret (STORE_VERCEL_SECRET=${STORE_VERCEL_SECRET}). If you want GitHub Actions deploy, set VERCEL_TOKEN and re-run with STORE_VERCEL_SECRET=true."
+fi
+
+# Optional: create GitHub Actions branch push if necessary
+# (we already pushed via gh repo create --push above)
+
+# Deploy to Vercel
+if [ "${VERCEL_AUTO_DEPLOY}" = "true" ]; then
+  echo "Deploying to Vercel..."
+  # If VERCEL_TOKEN exists, use it; otherwise rely on vercel login
+  if [ -n "${VERCEL_TOKEN:-}" ]; then
+    vercel --prod --confirm --token "${VERCEL_TOKEN}" || { echo "Vercel CLI deploy failed"; exit 1; }
+  else
+    # interactive login expected to be done prior
+    vercel --prod --confirm || { echo "Vercel CLI deploy failed"; exit 1; }
+  fi
+  echo "Vercel deploy finished."
+  echo "If CLI printed a URL above, that's your live site."
+else
+  echo "VERCEL_AUTO_DEPLOY is false; skipping Vercel deploy."
+fi
+
+echo "Done. Repo: https://github.com/${REPO_FULL}"
